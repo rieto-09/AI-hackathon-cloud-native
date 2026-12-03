@@ -4,8 +4,8 @@ resource "oci_waf_web_app_firewall_policy" "main" {
   freeform_tags  = local.tags
 
   actions {
-    name = "check"
-    type = "CHECK"
+    name = "allow"
+    type = "ALLOW"
   }
   actions {
     name = "block"
@@ -17,7 +17,9 @@ resource "oci_waf_web_app_firewall_policy" "main" {
     }
   }
   request_access_control {
-    default_action_name = "check"
+    # OCI permits ALLOW or RETURN_HTTP_RESPONSE here, not CHECK.
+    # ALLOW continues with later modules, including request protection.
+    default_action_name = "allow"
     rules {
       name               = "hackathon-demo-block"
       type               = "ACCESS_CONTROL"

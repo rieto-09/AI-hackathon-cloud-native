@@ -37,6 +37,18 @@ run "reject_database_without_secret" {
   expect_failures = [oci_database_autonomous_database.apex]
 }
 
+run "waf_default_allows_later_protection_modules" {
+  command = plan
+  # RequestAccessControl API contract: CHECK is not a valid default action.
+  assert {
+    condition = one([
+      for action in oci_waf_web_app_firewall_policy.main.actions : action.type
+      if action.name == oci_waf_web_app_firewall_policy.main.request_access_control[0].default_action_name
+    ]) == "ALLOW"
+    error_message = "WAF request-access default must use ALLOW so unmatched traffic continues through later protection modules. CHECK is rejected by OCI."
+  }
+}
+
 run "public_frontend_does_not_open_database_ports" {
   command = plan
   assert {

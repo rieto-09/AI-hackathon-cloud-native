@@ -1,0 +1,29 @@
+# Local OCI credentials and private keys
+.oci/
+.aws/
+*.pem
+*.key
+*.p12
+*.pfx
+Wallet_*/
+*wallet*.zip
+.env
+.env.*
+!.env.example
+
+# Terraform local data, plans, and state (commit .terraform.lock.hcl)
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+!*.example.tfvars
+!*.example.tfvars.json
+crash.log
+crash.*.log
+
+# Temporary deployment output may include sensitive material
+.runtime/
+*.log
+__pycache__/

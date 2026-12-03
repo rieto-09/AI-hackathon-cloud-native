@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OCI APEX ハッカソン 実施記録</title>
+<style>
+body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.8;max-width:1080px;margin:40px auto;padding:0 24px;color:#21313b;background:#fafaf8}h1,h2{color:#7b3024}h2{margin-top:36px}table{border-collapse:collapse;width:100%;background:white}th,td{border:1px solid #d3d9d9;padding:10px;text-align:left;vertical-align:top}code{background:#edf0f0;padding:2px 5px}aside{border-left:4px solid #aa7135;padding:12px 20px;background:#fff2dd}small{color:#53636d}@media print{body{margin:0;max-width:none}h2{break-after:avoid}tr{break-inside:avoid}}
+</style>
+<h1>OCI APEX ハッカソン 実施記録</h1>
+<p>開始日：2026年12月3日（日本時間）／段階：Terraform・Actionsのローカル作成と検証を完了し、GitHub保存の工程へ進行。クラウドへの作成とSQLの実行は未実施。保存先のコミット履歴・Actionsでpushと検証結果を確認する。</p>
+<p>最新の実行手順は <a href="terraform-runbook.html">Terraform・GitHub Actions 構築手順</a> を参照。</p>
+<h2>目的と成果物</h2>
+<p>TerraformでOCIのFLB・WAF・Autonomous AI Databaseと接続制限を構築する。既存のAPEXエクスポートをGitHubに登録し、GitHub Actionsから新しいADBに配備する。各工程の判断理由と検証結果を発表で説明できるよう残す。</p>
+<h2>確定した配備先</h2>
+<table><tr><th>項目</th><th>設定値</th></tr>
+<tr><td>GitHub</td><td><a href="https://github.com/rieto-09/AI-hackathon-cloud-native">rieto-09/AI-hackathon-cloud-native</a>。git ls-remoteは成功し、参照は0件。公開／非公開は未確認。</td></tr>
+<tr><td>リージョン</td><td>大阪：<code>ap-osaka-1</code></td></tr>
+<tr><td>管理者の送信元IP候補</td><td><code>192.86.158.72/32</code>。利用者が社内VPN接続中にcurlで確認。OCI宛ての実際の送信元との一致と、VPN再接続時の安定性は未確認。</td></tr>
+<tr><td>ドメイン／証明書</td><td>独自ドメイン・TLS証明書ともになし。利用者はFLBのIP直アクセスを希望。HTTPも許容。検証用の自己署名証明書によるHTTPSを提案し、IP直アクセス時のAPEXリダイレクト／認証・Cookie動作を確認する。公式Vanity URL手順はドメイン＋証明書を前提とするため、IP直アクセスの成功は未検証。</td></tr>
+<tr><td>コンパートメントOCID</td><td><code>ocid1.compartment.oc1..aaaaaaaaao7sf7k7w66xycvd4zof3mqhxvp74uwkp57jg2gg35lf5lh4n34a</code></td></tr>
+</table>
+<p><code>infra/environments/hackathon.example.tfvars</code>にリージョン、コンパートメント、社内送信元CIDR、段階構築設定を反映済み。リソース定義とActionsを作成・ローカル検証済み。実環境のrunner・IAM・stateバケットとGitHubの設定はこれから準備する。OCIDは認証用の秘密値ではないが、社外公開前に公開範囲を確認する。</p>
+<h2>確認できたローカル情報</h2>
+<table><tr><th>項目</th><th>調査結果</th></tr>
+<tr><td>アプリの入力</td><td><code>f100_full.sql</code>（1,506,714 bytes）。原本は編集しない。</td></tr>
+<tr><td>原本のSHA-256</td><td><code>6A4801D17511ED8132803B74FA802EB15801110FFFACBB5B0F43E2B1FE193A24</code></td></tr>
+<tr><td>APEX</td><td>エクスポート元26.1.6、互換モード26.1、アプリID 100、16ページ。移行先の実バージョンは作成後に確認する。</td></tr>
+<tr><td>元環境</td><td>パーシングスキーマ <code>WKSP_CYDAS</code>。ワークスペースIDは元環境の数値であり、移行先では名前から再解決する。移行先の名前は利用者に確認中。</td></tr>
+<tr><td>ログイン</td><td><code>NATIVE_APEX_ACCOUNTS</code>。新しい環境のAPEXアカウント作成が必要。アプリのエクスポートだけで利用者アカウントは移行しない。</td></tr>
+<tr><td>DBオブジェクト</td><td>FISCAL_PERIOD、DATA_RELEASE、JOB_CATEGORY、V_SHIFT_DETAIL等の参照あり。CREATE TABLE、CREATE OR REPLACE、create_install系の定義は見つからず。Supporting Objects: IncludedというヘッダーだけではDDL・データが揃っていると判断できない。別途DDL・デモデータを確認する。</td></tr>
+<tr><td>Git／ツール</td><td>mainブランチ名でGit初期化済み。commit／pushは未実施。GitとOCI CLIを検出。TerraformとGitHub CLIはPATH上で未検出。認証情報の値は読み出していない。</td></tr>
+<tr><td>既存ガイド</td><td>ルートの3本のHTMLを保持。v3の説明は参考情報であり、今回の指示と公式資料に照らして採否を決める。</td></tr></table>
+<h2>構成案（回答待ち・未確定）</h2>
+<p><strong>更新：</strong>利用者の指示により、FLBのHTTPS入口をインターネット全体（<code>0.0.0.0/0:443</code>）へ公開する設定に変更。アプリ利用時の会社ネットワーク限定条件を撤回。ADB直接管理アクセスとrunnerのSQLアクセスは別に制限する。</p>
+<table><tr><th>経路</th><th>制御</th><th>確認事項</th></tr>
+<tr><td>利用者 → FLB → ADB内のAPEX／ORDS</td><td>公開FLBにリージョナルWAFを関連付け、HTTPSでADBのプライベートエンドポイントへ転送する。</td><td>公開範囲、独自ドメイン、証明書、Host／転送ヘッダー、バックエンドTLS、ヘルスチェック。</td></tr>
+<tr><td>FLB → ADBの443</td><td>ADB用パブリックサブネットにプライベートエンドポイントを作る案。セキュリティ・リスト／NSGで実際のプライベート送信元を制限する。</td><td>FLBの公開VIPをそのまま送信元として登録しない。広いサブネット許可やデフォルト許可を残さない。</td></tr>
+<tr><td>管理者 → ADB</td><td>ECPUのAllow public accessとADB ACLで社内の固定グローバル送信元IP／CIDRだけを許可する案。</td><td>この公開経路では許可済み管理者がWAFを通らずAPEX等へ到達できる。管理用例外として扱うか、VPN等で私設接続にするか決定する。</td></tr>
+<tr><td>GitHub Actions runner → ADB</td><td>OCI内の専用runnerからTCPSでSQL接続。FLBはHTTP(S)の経路で、SQLの配備には使わない。</td><td>runner用のSQL許可を追加する必要がある。接続文字列でポートを確認。可変IPのGitHub hosted runnerを許可するためにACLを広げない。</td></tr>
+</table>
+<aside>「パブリックサブネット」と「公開エンドポイント」は別の概念。ADBのプライベートエンドポイントをサブネットに関連付けることと、ADBをインターネットに公開することを分けて設定する。公式Vanity URL方式は同一VCN内のプライベートエンドポイントを使用する。</aside>
+<h2>秘密情報と初期設定の方針案</h2>
+<ol>
+<li>利用者がOCIコンソールでVault／暗号鍵／ADMINパスワードのSecretを作成する。値をチャットやGitHubへ貼らない。手順は対象コンパートメント確定後に具体化する。</li>
+<li>TerraformはADBの <code>secret_id</code> と必要に応じて <code>secret_version_number</code> を参照する。Secret本文をdata sourceで取得して <code>admin_password</code> に渡す設計を避ける。Secret本文のTerraformによる新規生成も避ける。</li>
+<li>OCI内runnerのインスタンス・プリンシパルを第一候補にする。GitHubには長期OCI API秘密鍵を置かず、配備時だけ必要なSecretをOCIから取得する。GitHub OIDCによるOCI Workload Identity Federationも公式サポートがあるため、利用環境で比較する。</li>
+<li>ADMINは初期構築用とし、通常配備は対象スキーマの専用資格情報で行う。Secretは実行時にrunnerのメモリへ展開し、引数、標準出力、SQLエコー、ログ、artifactに残さない。マスキングは補助であり唯一の対策にしない。</li>
+<li>self-hosted runnerは限定した非公開リポジトリ／信頼したブランチからだけ利用する。未信頼PRのコードにOCI権限を渡さない。</li>
+<li>Terraform stateの永続保存先と排他制御を決定する。state、plan、Wallet、証明書秘密鍵をGitに登録しない。TLS証明書も可能ならOCI CertificatesのOCID参照を使う。</li>
+</ol>
+<h2>実施順序と証跡</h2>
+<table><tr><th>工程</th><th>完了条件／発表用証跡</th><th>状態</th></tr>
+<tr><td>1. 要件と入力</td><td>リージョン・コンパートメント・CIDR・ドメイン・GitHub・DDL・ワークスペース・費用範囲が確定。</td><td>確認中</td></tr>
+<tr><td>2. 初期設定</td><td>Secret OCID、最小権限IAM、runner認証、state保存先を準備。秘密値を映さず設定を説明。</td><td>未実施</td></tr>
+<tr><td>3. リポジトリ準備</td><td>Terraform、配備スクリプト、Actions、エクスポートを点検しpush。公開前にSQL内のデータ・内部情報・資格情報を確認。</td><td>未実施</td></tr>
+<tr><td>4. ActionsでIaC</td><td>fmt／validate／plan、差分確認、apply。再planで意図しない差分なし。ActionsのURLとコミットIDを記録。</td><td>未実施</td></tr>
+<tr><td>5. APEX初期準備</td><td>移行先APEXバージョン、スキーマ、ワークスペース、必要DDL・データ、配備用Secretを準備。</td><td>未実施</td></tr>
+<tr><td>6. ActionsでSQL配備</td><td>同じコミットのエクスポートを取得してID・ワークスペース・スキーマを明示してimport。SQLエラー時は非ゼロ終了。アプリID 100の既存アプリを置き換えるため専用環境を使用。</td><td>未実施</td></tr>
+<tr><td>7. 検証</td><td>FLBヘルス、VPN外を含むインターネットからのAPEXログインと主要画面、WAFルールの遮断、ADB直接管理アクセスとSQL許可範囲、ログに秘密値がないことを確認。</td><td>未実施</td></tr>
+<tr><td>8. 発表・後片付け</td><td>課題→構成→GitHubからの再現→セキュリティ証跡→結果・残課題。発表後の停止・削除対象とstate・Secretの保持を決定。</td><td>未実施</td></tr></table>
+<h2>決定・実行ログ</h2>
+<p>利用者のGitHub保存依頼に対応：Terraform・Provider lock・Actions・入力生成スクリプト・手順書をコミット対象に選定。ローカルの.runtime、Providerバイナリ、state、秘密鍵は除外する。APEX SQLと既存ガイドHTMLは今回のTerraform用コミットには含めず、アプリ配備の工程で別途扱う。pushで自動起動するのは認証不要の静的検証とmockテストで、OCIへの適用ワークフローは手動起動のみ。</p>
+<p>公開範囲の要件変更に対応：web_allowed_cidrsの既定値とActionsが読み込む設定を0.0.0.0/0に変更。WAF／TLSは維持し、管理用ADB ACLとSQL制限は別設定とする。インターネット公開をFLBの443だけに限定するmock planテストを追加。実環境の変更は未実施。</p>
+<p>Terraform作成依頼に対応：infra配下にVCN、2つのパブリックサブネット、空のSecurity List、NSG、予約公開IP、公開FLB、WAF、ログ、Secret参照ADB、証明書OCID参照のHTTPSを実装。network／database／httpsの段階構築とする。CLIは権限昇格による実行で起動可能になり、Terraform 1.14.0を作業用.runtime配下へ公式チェックサム照合付きで取得。OCI Provider 8.29.0を署名確認し、Windows／Linuxのlockを生成。fmt／validate／6件のProvider mockテストとactionlintが成功。実クラウドのplan／applyとGitHub pushは実施していない。runner VM、IAM、stateバケット、Secret・証明書は別途準備する。</p>
+<p>利用者よりVPN接続中の公開IP 192.86.158.72、ドメイン・証明書なしとの回答。管理者ACL候補として/32を記録。検証用HTTPSの証明書はFLBの予約公開IPを確定後にSANへIPを指定して作成する案。秘密鍵をGit／Terraform stateへ含めず、OCI Certificatesへの手動インポートとOCID参照を優先する。ブラウザーの信頼設定と企業端末ポリシーを確認する。Shellはhelper_unknown_errorが継続しており、IaC・接続検証は未実施。</p>
+<p>利用者指定のGitHub URLにgit ls-remoteで接続成功、参照なし。ローカルをgit init -b mainで初期化。その後のコマンドは実行環境のhelper_unknown_errorにより起動できず、remote登録、機密情報検査、commit、pushは未完了。</p>
+<p>2026-12-03：利用者の回答により、大阪リージョンと対象コンパートメントを確定。Terraformの入力変数と設定サンプルを追加。クラウド上での権限・サービス上限・利用可否は未検証。</p>
+<p>2026-12-03：原本と既存ガイドを調査。外部システムへの変更は未実施。<code>.gitignore</code>を追加。構成・接続情報・不足DDLについて質問済み。回答後にTerraformとActionsの具体的な設定を作成する。</p>
+<h2>公式資料</h2>
+<ul>
+<li><a href="https://docs.oracle.com/en-us/iaas/autonomous-database-serverless/doc/private-endpoints-autonomous.html">ADB Private Endpoint、NSG／Security Lists、Allow public access</a></li>
+<li><a href="https://docs.oracle.com/en/cloud/paas/autonomous-database/serverless/adbsb/apex-vanity-url.html">APEX／ORDSのVanity URL</a></li>
+<li><a href="https://docs.oracle.com/en-us/iaas/tools/terraform-provider-oci/latest/docs/r/database_autonomous_database.html">Terraform ADBリソースとsecret_id</a></li>
+<li><a href="https://docs.oracle.com/en-us/iaas/Content/Balance/Tasks/managingbackendservers.htm">FLBバックエンドと到達経路</a></li>
+<li><a href="https://docs.oracle.com/en-us/iaas/Content/Identity/api-getstarted/token_exchange_grant_type_workload_id-federation.htm">OCI Workload Identity Federation</a></li>
+</ul>
+</html>

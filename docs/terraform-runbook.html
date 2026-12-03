@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terraform・GitHub Actions 構築手順</title>
+<style>
+body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.85;max-width:1100px;margin:40px auto;padding:0 24px;color:#24343b;background:#fafaf8}h1,h2{color:#7b3024}h2{margin-top:34px}table{border-collapse:collapse;width:100%;background:white}td,th{border:1px solid #d3d9d9;padding:10px;text-align:left;vertical-align:top}code{background:#edf0f0;padding:2px 5px;overflow-wrap:anywhere}pre{padding:16px;background:#edf0f0;overflow:auto}aside{border-left:4px solid #aa7135;background:#fff2dd;padding:12px 20px}li{margin:6px 0}@media print{body{margin:0;max-width:none}h2{break-after:avoid}tr{break-inside:avoid}}
+</style>
+<h1>Terraform・GitHub Actions 構築手順</h1>
+<p>作成：2026年12月3日。大阪 <code>ap-osaka-1</code>／リポジトリ <a href="https://github.com/rieto-09/AI-hackathon-cloud-native">rieto-09/AI-hackathon-cloud-native</a>。</p>
+<p>Terraformのローカル検証を完了し、利用者の依頼でGitHubに保存する工程へ進む。push後はTerraform checksが自動実行される。OCIでのplan／applyとAPEXのリリースは未実施。実際の保存と検証結果はGitHubのコミット履歴・Actionsを参照する。</p>
+<p><strong>公開範囲の変更：</strong>利用者の指示により、APEXの利用入口はインターネット全体に公開する。FLBのHTTPSは <code>0.0.0.0/0</code> を許可。VPNはアプリ利用の条件にしない。ADBの管理用直接接続と配備runnerのSQL接続は別設定として制限し、アプリ利用者はWAF付きFLBへアクセスする。</p>
+<h2>今回作成したコード</h2>
+<table><tr><th>ファイル</th><th>役割</th></tr>
+<tr><td><code>infra/versions.tf</code>、<code>providers.tf</code></td><td>Terraform 1.14以上、Oracle OCI Provider（lockファイルは8.29.0）。OCI認証は専用runnerのInstancePrincipalを既定にする。</td></tr>
+<tr><td><code>infra/network.tf</code></td><td>専用VCN、IGW、ルート、FLB／ADB用リージョナル・パブリックサブネット、空のセキュリティ・リスト、接続元ごとのNSG。</td></tr>
+<tr><td><code>infra/database.tf</code></td><td>有料ECPU・OLTPのADB（APEX同梱）、プライベートエンドポイント、社内送信元ACL、ADMIN SecretのOCID参照。2 ECPU・20GBを初期値にし、自動拡張を無効化。</td></tr>
+<tr><td><code>infra/load-balancer.tf</code></td><td>予約公開IPv4、10Mbpsの公開FLB。証明書登録後、HTTPSリスナーとADBの443バックエンドを追加する。FLB→ADBもTLSで暗号化し、CA信頼バンドルで検証する。</td></tr>
+<tr><td><code>infra/waf.tf</code>、<code>logging.tf</code></td><td>リージョナルWAFをFLBに関連付け、デモ遮断ルールを設定。FLBのaccess／errorログとWAFログを30日保持。マネージド保護ルールはカタログ確認後に追加する。</td></tr>
+<tr><td><code>infra/tests/security.tftest.hcl</code></td><td>OCI接続を行わないProvider mockによる段階構築、Secret、ACL、SQL範囲、TLSの検証。</td></tr>
+<tr><td><code>.github/workflows/terraform-check.yml</code></td><td>GitHub hosted runnerでfmt／validate／mockテスト。OCI資格情報は不要。PRの検証にも使用。</td></tr>
+<tr><td><code>.github/workflows/terraform-deploy.yml</code></td><td>mainからの手動起動のみ。専用OCI runnerでplan。applyの場合は同じ実行の保存済みplanを、GitHub Environmentのレビュー後に適用。</td></tr>
+</table>
+<h2>最初に手動で準備するもの</h2>
+<p>認証を必要とするrunnerと、そのrunnerの権限は自分自身で初回作成できないため、管理者が先に準備する。OCIコンソールでの準備が簡単な部分を分離している。</p>
+<ol>
+<li><strong>専用のLinux x64 OCI Compute runner：</strong>既存のVCNに作成・登録し、GitHubのラベルを <code>oci-hackathon</code> にする。Python 3、Git、unzip、sha256sumを用意し、GitHub Actionsの通信先、Terraform Registry、HashiCorp配布先、OCI APIへのHTTPS通信を許可する。ActionsがTerraformを取得する。通常の作業端末をrunnerにしない。</li>
+<li><strong>IAM：</strong>そのVMのOCIDだけを対象とする動的グループを作る。対象コンパートメントのネットワーク、FLB、WAF、ADB、ログの構築権限、対象stateバケットのobject read／create／update／delete／inspect、参照する証明書・CAバンドルの利用権限、ADMIN Secret 1件のsecret-bundles読取権限を付ける。IAM自体の管理権限はこのスタックに付けない。証明書をFLBが利用するためのサービス権限も確認する。具体的なIAM文はrunner OCIDとバケット名が決まった段階で確定する。</li>
+<li><strong>Object Storage：</strong>大阪の対象コンパートメントで非公開バケットを作り、バージョニングを有効化。namespaceとバケット名を控える。stateとlockは同じバケットに保存。PARや公開アクセスは使わない。更新・lock削除を妨げる保持ロックは設定しない。</li>
+<li><strong>GitHub：</strong>社内成果物を扱うため非公開を推奨。<code>Settings → Environments</code>で <code>oci-hackathon-apply</code> を作り、mainへの限定とRequired reviewersを設定。GitHubの契約によって非公開repoでこの機能を使えるか確認する。<strong>Environmentを作っただけでは承認待ちは有効にならない。</strong>未設定のままapplyを選ぶと自動で適用されるため、準備完了まではplanのみ使用する。</li>
+<li><strong>ADBを作る前：</strong>OCI Vault／暗号鍵／ADMIN Secretを準備。既存の通常のVaultを利用可能。専用HSMのVirtual Private Vaultを誤って新規作成しない。パスワードはコンソールで入力し、値をチャット・Git・tfvarsに貼らない。ADBパスワードの要件を満たす値にし、SecretのOCIDとバージョンだけを控える。</li>
+</ol>
+<aside>runnerはこのTerraformでは作成しない。最初のIaC実行はOCI APIに到達できる既存VCNから可能。後続のAPEX配備には、新規VCNへのルーティングとプライベートDNS解決、runner側のSQL送信許可が必要。既存runnerのネットワーク情報を確認してから接続または同一VCNの配備用runnerを準備する。<code>runner_private_cidrs</code>を設定しただけではルートやVMは作成されない。</aside>
+<h2>GitHub Repository Variables</h2>
+<p><code>Settings → Secrets and variables → Actions → Variables</code>に登録する。以下は識別子で、パスワードではない。今回のIaCワークフローはSecret本文を取得する処理を持たない。</p>
+<table><tr><th>名前</th><th>値</th><th>必要になる段階</th></tr>
+<tr><td><code>TF_STATE_NAMESPACE</code></td><td>Object Storage namespace</td><td>networkから必須</td></tr>
+<tr><td><code>TF_STATE_BUCKET</code></td><td>作成した非公開stateバケット名</td><td>networkから必須</td></tr>
+<tr><td><code>ADB_ADMIN_SECRET_ID</code></td><td><code>ocid1.vaultsecret...</code></td><td>database以降</td></tr>
+<tr><td><code>ADB_ADMIN_SECRET_VERSION</code></td><td>例：<code>1</code>。空なら1</td><td>database以降</td></tr>
+<tr><td><code>LISTENER_CERTIFICATE_ID</code></td><td>OCI Certificatesへ登録した証明書のOCID</td><td>https</td></tr>
+<tr><td><code>ADB_BACKEND_CA_BUNDLE_IDS</code></td><td>ADBのORDSサーバー証明書を信頼するCAバンドルOCIDのJSON配列：<code>["ocid1.cabundle..."]</code></td><td>https</td></tr>
+</table>
+<h2>段階1：固定IP・FLB・WAFを作る</h2>
+<ol>
+<li><code>infra/environments/hackathon.example.tfvars</code>の配備先とCIDRを確認する。このファイルはサンプル兼、Actionsの基本設定として明示的に読み込む。既定のVCNは <code>10.42.0.0/16</code>、FLBは <code>10.42.10.0/24</code>、ADBは <code>10.42.20.0/24</code>。接続予定ネットワークとの重複を確認する。</li>
+<li>コードとlockファイルをGitHubにpush。Actionsの <code>Terraform checks</code> が成功することを確認。</li>
+<li><code>Terraform OCI deployment → Run workflow</code>でmain／stage=<code>network</code>／operation=<code>plan</code>を選ぶ。ネットワーク・FLB・WAF・ログのみが追加されることを確認。</li>
+<li>問題なければoperation=<code>apply</code>で起動。planジョブの差分を見てからEnvironmentの承認を行う。applyジョブはその保存済みplanを使い、変更が入ってstateが古くなっていれば失敗する。</li>
+<li>出力 <code>flb_public_ip</code> を控える。証明書未登録のため、この段階ではHTTP／HTTPSリスナーを作らず、APEXはまだ表示されない。FLB・WAF等はこの時点から課金対象になり得る。</li>
+</ol>
+<h2>段階2：Secret参照でADBを作る</h2>
+<ol>
+<li>ADMIN SecretのOCIDとバージョンをRepository Variablesへ登録。</li>
+<li>同じworkflowをstage=<code>database</code>、まずplan、次にapplyで実行。</li>
+<li>OCIコンソールでAVAILABLE、プライベートエンドポイント、社内限定の公開アクセス／ACLを確認。コードはECPU＋subnet＋<code>whitelisted_ips</code>を指定している。作成後にpublic endpointが返らない場合はpostconditionで失敗扱いにする。リージョン・API側の組合せ制約は初回applyで検証する。失敗しても一部リソースが作成されている可能性があるため、勝手に再作成しない。</li>
+<li>APEXバージョンがエクスポート元26.1.6と互換であることを確認。ワークスペース、スキーマ、別途DDL・データを用意する。APEXアプリ自体はこのTerraformではインポートしない。</li>
+</ol>
+<h2>段階3：証明書を登録してHTTPSを有効にする</h2>
+<ol>
+<li>段階1の固定IPをSANのIP属性に指定し、検証用の証明書を作成。独自ドメインは不要だが、公式のAPEX Vanity URL手順と異なるIP直アクセスなので実機検証を行う。必要ならローカルCA＋そのCAで署名したサーバー証明書を作る。</li>
+<li>OCIコンソールの <code>Identity &amp; Security → Certificates</code>でImport方式の証明書として公開証明書・対応する秘密鍵・必要なチェーンを登録。秘密鍵はローカルの保護した場所で扱い、GitHubやTerraformへ渡さない。OCIDを <code>LISTENER_CERTIFICATE_ID</code> に登録する。</li>
+<li>ADBのORDS証明書を検証するため、発行CAの信頼できる公開証明書をOCI CertificatesのCA bundleに登録し、OCIDを <code>ADB_BACKEND_CA_BUNDLE_IDS</code> に設定。これはFLB用の自己署名証明書とは別物。バックエンド証明書検証を無効化して回避しない。</li>
+<li>stage=<code>https</code>のplan／applyでリスナーとバックエンドを作る。FLBのバックエンドhealthがOKになることを確認。<code>/ords/</code>の302を初期ヘルスチェック条件としているので、実際の応答が異なれば期待するパス／応答コードを調べてコードで修正する。</li>
+<li>ブラウザーで <code>https://固定IP/ords/</code>へアクセス。VPN接続は不要。自己署名CAの信頼設定は利用端末の規則に従う。単に画面が出るだけでなく、APEXログイン・セッションCookie・リダイレクト・静的資源の取得まで確認する。</li>
+</ol>
+<h2>接続制御の確認</h2>
+<table><tr><th>通信</th><th>許可内容</th></tr>
+<tr><td>インターネット → FLB</td><td><code>0.0.0.0/0 → 443</code>。IPv4のすべての送信元からHTTPSを許可。WAFは維持し、80は開かない。APEXのログイン認証は別途適用される。</td></tr>
+<tr><td>FLB → ADB</td><td>FLBのNSG所属リソースからADBのNSGへの443だけ。公開VIPをバックエンド接続の送信元として扱わない。セキュリティ・リストとNSGは許可の和集合なので、空のセキュリティ・リストを使い、デフォルトの広い許可を回避。</td></tr>
+<tr><td>管理者 → ADB公開接続</td><td>ADBのACLで社内の公開送信元IPのみ。許可済み管理者はFLB／WAFを通らない管理経路も持つ。</td></tr>
+<tr><td>配備runner → ADB</td><td>既定では閉鎖。runner_private_cidrsに実際のprivate /32を登録してSQLポートを開く。TLSの1521が既定で、mTLSを選ぶ場合は接続文字列とWallet管理を合わせて設定。443経由ではSQL配備できない。</td></tr>
+<tr><td>WAF</td><td><code>X-Hackathon-Demo: block</code>ヘッダーで403になるルールを初期設定。これはSQLi／XSS対策一式の有効化を意味しない。<code>waf_protection_capabilities</code>へ大阪のカタログに存在するkeyとversionを設定して保護ルールを追加し、APEXの正当なPOSTを誤遮断しないか確認。</td></tr>
+</table>
+<h2>state・保存済みplan・削除</h2>
+<p>OCI backendのstate lockとActionsのconcurrencyを併用。apply用planだけGitHub artifactへ保存し保持は1日とする。state、秘密鍵、Secret本文、Walletはartifactに含めない。planにはOCID・ネットワーク構成等が含まれるため閲覧権限は制限する。Terraformのdebugログは有効化しない。</p>
+<p>段階は <code>network → database → https</code> と進める。ADB作成後にnetworkへ戻すとADB削除の差分になり、<code>prevent_destroy</code>で停止する。予約IPもprevent_destroy、FLBもOCIの削除保護を有効化している。後片付けでは対象とバックアップを確認してコードの保護を明示的に解除する。削除用workflowは用意していない。Secret更新だけではDBパスワードが自動で変わるとは扱わず、バージョン番号を変更してplanを確認する。</p>
+<h2>検証と残作業</h2>
+<p>Terraform 1.14.0、OCI Provider 8.29.0でfmt／validate／mockテストを実施。Windows amd64とLinux amd64のチェックサムをlockファイルに記録。Actionsは公式リポジトリのコミットSHAで固定。OCI実plan／apply、リージョンのサービス上限、IAM、証明書登録、APEX動作はまだ未検証。</p>
+<p>アプリ配備は次工程。f100_full.sqlをGitHubへ登録する前の機密情報点検、必要DDL・デモデータの入手、ワークスペース名とスキーマ名の確定、SQLclの配備ワークフローを追加する。元のエクスポートは編集していない。</p>
+<h2>公式資料</h2>
+<ul>
+<li><a href="https://docs.oracle.com/en-us/iaas/tools/terraform-provider-oci/latest/docs/r/database_autonomous_database.html">Terraform OCI ADBリソース</a></li>
+<li><a href="https://developer.hashicorp.com/terraform/language/backend/oci">OCI state backendと排他制御</a></li>
+<li><a href="https://docs.oracle.com/en-us/iaas/autonomous-database-serverless/doc/private-endpoints-autonomous.html">ADBプライベートエンドポイントと公開アクセス</a></li>
+<li><a href="https://blogs.oracle.com/cloud-infrastructure/introducing-vanity-urls-on-adb">公式APEX Vanity URL構成</a></li>
+<li><a href="https://docs.oracle.com/en-us/iaas/Content/WAF/Concepts/understanding_conditions.htm">WAFの条件式</a></li>
+<li><a href="https://docs.oracle.com/en-us/iaas/Content/Logging/Reference/details_for_lbwaf.htm">WAFログ</a></li>
+</ul>
+</html>

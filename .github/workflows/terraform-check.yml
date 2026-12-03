@@ -1,0 +1,28 @@
+name: Terraform checks
+
+on:
+  push:
+    paths: ['infra/**', 'scripts/terraform-inputs.py', '.github/workflows/terraform-*.yml']
+  pull_request:
+    paths: ['infra/**', 'scripts/terraform-inputs.py', '.github/workflows/terraform-*.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: 1.14.0
+          terraform_wrapper: false
+      - run: terraform -chdir=infra fmt -check -recursive
+      - run: terraform -chdir=infra init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir=infra validate
+      - run: terraform -chdir=infra test -no-color

@@ -8,7 +8,9 @@ body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.85;max-width:110
 </style>
 <h1>Terraform・GitHub Actions 構築手順</h1>
 <p>作成：2026年12月3日。大阪 <code>ap-osaka-1</code>／リポジトリ <a href="https://github.com/rieto-09/AI-hackathon-cloud-native">rieto-09/AI-hackathon-cloud-native</a>。</p>
-<p>Terraformのローカル検証を完了し、利用者の依頼でGitHubに保存する工程へ進む。push後はTerraform checksが自動実行される。OCIでのplan／applyとAPEXのリリースは未実施。実際の保存と検証結果はGitHubのコミット履歴・Actionsを参照する。</p>
+<p>TerraformはGitHubのmainへ保存済み（コミット9937354）で、<a href="https://github.com/rieto-09/AI-hackathon-cloud-native/actions/runs/47035716017">Terraform checksは成功</a>。OCIでのplan／applyとAPEXのリリースは未実施。</p>
+<p><strong>Actions構築の準備状況：</strong>oci-hackathon-apply Environmentは設定済み。required reviewerはrieto-09、配備対象はmain。TF_STATE_NAMESPACE=orasejapan、TF_STATE_BUCKET=bucket-AI-hackathonを登録・読戻し確認済み。既存Compute VMはあるがself-hosted runnerはまだ未登録で、OCID・OS・シェイプとIAMの確認が残る。初期設定が揃うまで構築workflowは起動していない。公開リポジトリであることを確認済みで、OCI権限を持つrunnerは手動起動のmain用workflowにだけ使用する。利用者から手順書の公開保存も許可済み。</p>
+<p>バケットの非公開・バージョニング設定は利用者にOCIコンソールで確認を依頼中。CLIによるVM一覧・バケット設定の読み取りは自動承認レビューのCitizenロール制限により実行されなかったため、確認済みとは扱わない。</p>
 <p><strong>公開範囲の変更：</strong>利用者の指示により、APEXの利用入口はインターネット全体に公開する。FLBのHTTPSは <code>0.0.0.0/0</code> を許可。VPNはアプリ利用の条件にしない。ADBの管理用直接接続と配備runnerのSQL接続は別設定として制限し、アプリ利用者はWAF付きFLBへアクセスする。</p>
 <h2>今回作成したコード</h2>
 <table><tr><th>ファイル</th><th>役割</th></tr>
@@ -34,8 +36,8 @@ body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.85;max-width:110
 <h2>GitHub Repository Variables</h2>
 <p><code>Settings → Secrets and variables → Actions → Variables</code>に登録する。以下は識別子で、パスワードではない。今回のIaCワークフローはSecret本文を取得する処理を持たない。</p>
 <table><tr><th>名前</th><th>値</th><th>必要になる段階</th></tr>
-<tr><td><code>TF_STATE_NAMESPACE</code></td><td>Object Storage namespace</td><td>networkから必須</td></tr>
-<tr><td><code>TF_STATE_BUCKET</code></td><td>作成した非公開stateバケット名</td><td>networkから必須</td></tr>
+<tr><td><code>TF_STATE_NAMESPACE</code></td><td><code>orasejapan</code>（登録・読戻し確認済み）</td><td>networkから必須</td></tr>
+<tr><td><code>TF_STATE_BUCKET</code></td><td><code>bucket-AI-hackathon</code>（登録・読戻し確認済み。非公開・バージョニングは別途確認）</td><td>networkから必須</td></tr>
 <tr><td><code>ADB_ADMIN_SECRET_ID</code></td><td><code>ocid1.vaultsecret...</code></td><td>database以降</td></tr>
 <tr><td><code>ADB_ADMIN_SECRET_VERSION</code></td><td>例：<code>1</code>。空なら1</td><td>database以降</td></tr>
 <tr><td><code>LISTENER_CERTIFICATE_ID</code></td><td>OCI Certificatesへ登録した証明書のOCID</td><td>https</td></tr>

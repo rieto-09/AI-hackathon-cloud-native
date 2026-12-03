@@ -7,19 +7,22 @@
 body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.8;max-width:1080px;margin:40px auto;padding:0 24px;color:#21313b;background:#fafaf8}h1,h2{color:#7b3024}h2{margin-top:36px}table{border-collapse:collapse;width:100%;background:white}th,td{border:1px solid #d3d9d9;padding:10px;text-align:left;vertical-align:top}code{background:#edf0f0;padding:2px 5px}aside{border-left:4px solid #aa7135;padding:12px 20px;background:#fff2dd}small{color:#53636d}@media print{body{margin:0;max-width:none}h2{break-after:avoid}tr{break-inside:avoid}}
 </style>
 <h1>OCI APEX ハッカソン 実施記録</h1>
-<p>開始日：2026年12月3日（日本時間）／段階：Terraform・Actionsのローカル作成と検証を完了し、GitHub保存の工程へ進行。クラウドへの作成とSQLの実行は未実施。保存先のコミット履歴・Actionsでpushと検証結果を確認する。</p>
+<p>開始日：2026年12月3日（日本時間）／段階：TerraformをGitHubのmainへ保存済み（9937354）、Terraform checks成功。構築用Actionsの初期設定を準備中。クラウドへの作成とSQLの実行は未実施。</p>
 <p>最新の実行手順は <a href="terraform-runbook.html">Terraform・GitHub Actions 構築手順</a> を参照。</p>
 <h2>目的と成果物</h2>
 <p>TerraformでOCIのFLB・WAF・Autonomous AI Databaseと接続制限を構築する。既存のAPEXエクスポートをGitHubに登録し、GitHub Actionsから新しいADBに配備する。各工程の判断理由と検証結果を発表で説明できるよう残す。</p>
 <h2>確定した配備先</h2>
 <table><tr><th>項目</th><th>設定値</th></tr>
-<tr><td>GitHub</td><td><a href="https://github.com/rieto-09/AI-hackathon-cloud-native">rieto-09/AI-hackathon-cloud-native</a>。git ls-remoteは成功し、参照は0件。公開／非公開は未確認。</td></tr>
+<tr><td>GitHub</td><td><a href="https://github.com/rieto-09/AI-hackathon-cloud-native">rieto-09/AI-hackathon-cloud-native</a>。公開リポジトリ。mainへTerraformを保存済み。利用者より更新手順書の公開保存も明示的に許可された。</td></tr>
+<tr><td>state保存先</td><td>namespace：<code>orasejapan</code>、bucket：<code>bucket-AI-hackathon</code>。Repository VariablesのTF_STATE_NAMESPACE／TF_STATE_BUCKETに登録・読戻し確認済み。</td></tr>
+<tr><td>stateバケットOCID</td><td><code>ocid1.bucket.oc1.ap-osaka-1.aaaaaaaadmwx3d25fdzclseljbimc7rmwaqbio4usub3gke7szij4ewatoka</code>。利用者提供。Terraform backendの指定にはnamespaceとバケット名を使用する。</td></tr>
+<tr><td>runner</td><td>利用者は既存Compute VMを保有。OCID・OS・シェイプ・SSH接続可否を確認中。GitHub側の登録runnerは0台。IAM権限も未検証。</td></tr>
 <tr><td>リージョン</td><td>大阪：<code>ap-osaka-1</code></td></tr>
 <tr><td>管理者の送信元IP候補</td><td><code>192.86.158.72/32</code>。利用者が社内VPN接続中にcurlで確認。OCI宛ての実際の送信元との一致と、VPN再接続時の安定性は未確認。</td></tr>
 <tr><td>ドメイン／証明書</td><td>独自ドメイン・TLS証明書ともになし。利用者はFLBのIP直アクセスを希望。HTTPも許容。検証用の自己署名証明書によるHTTPSを提案し、IP直アクセス時のAPEXリダイレクト／認証・Cookie動作を確認する。公式Vanity URL手順はドメイン＋証明書を前提とするため、IP直アクセスの成功は未検証。</td></tr>
 <tr><td>コンパートメントOCID</td><td><code>ocid1.compartment.oc1..aaaaaaaaao7sf7k7w66xycvd4zof3mqhxvp74uwkp57jg2gg35lf5lh4n34a</code></td></tr>
 </table>
-<p><code>infra/environments/hackathon.example.tfvars</code>にリージョン、コンパートメント、社内送信元CIDR、段階構築設定を反映済み。リソース定義とActionsを作成・ローカル検証済み。実環境のrunner・IAM・stateバケットとGitHubの設定はこれから準備する。OCIDは認証用の秘密値ではないが、社外公開前に公開範囲を確認する。</p>
+<p><code>infra/environments/hackathon.example.tfvars</code>にリージョン、コンパートメント、公開範囲、段階構築設定を反映済み。リソース定義とActionsを作成・ローカル検証済み。GitHubのapply Environmentとstate設定変数は準備済み。runner登録・IAM・バケットの非公開／バージョニング確認が残る。</p>
 <h2>確認できたローカル情報</h2>
 <table><tr><th>項目</th><th>調査結果</th></tr>
 <tr><td>アプリの入力</td><td><code>f100_full.sql</code>（1,506,714 bytes）。原本は編集しない。</td></tr>
@@ -59,6 +62,10 @@ body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.8;max-width:1080
 <tr><td>7. 検証</td><td>FLBヘルス、VPN外を含むインターネットからのAPEXログインと主要画面、WAFルールの遮断、ADB直接管理アクセスとSQL許可範囲、ログに秘密値がないことを確認。</td><td>未実施</td></tr>
 <tr><td>8. 発表・後片付け</td><td>課題→構成→GitHubからの再現→セキュリティ証跡→結果・残課題。発表後の停止・削除対象とstate・Secretの保持を決定。</td><td>未実施</td></tr></table>
 <h2>決定・実行ログ</h2>
+<p>利用者から既存Compute VMあり、state namespace=orasejapan、bucket=bucket-AI-hackathonとバケットOCIDを受領。GitHubのTF_STATE_NAMESPACE／TF_STATE_BUCKETを作成し、値の読戻し確認を完了。backend.example.hclにも反映。VM情報の詳細と、バケットの非公開・バージョニング設定を確認中。GitHub側のrunnerは引き続き0台。更新手順書の公開GitHubへの保存許可を受領し、この更新を公開対象とする。</p>
+<p>対象コンパートメントのVM一覧と指定バケット設定のOCI CLI読取も自動承認レビューが拒否。理由：CitizenロールにはOCIコマンドへのアクセス権がない。これらのコマンドは実行されておらず、実リソースの状態は未確認。代替経路で認証を迂回せず、利用者のOCIコンソール確認を依頼した。構築Actionsは前提条件が未完了のため起動していない。</p>
+<p>GitHub Actionsでの構築依頼に対応：GitHub APIでリポジトリの管理権限を確認。self-hosted runner 0台、Repository Variables 0件、Environment 0件だったため、runner待ちになる構築workflowはまだ起動していない。oci-hackathon-apply Environmentを作成し、required reviewerをrieto-09、配備対象をmainブランチに限定した。runner VMとObject Storageの準備状況を利用者へ確認中。</p>
+<p>OCI CLIによるObject Storage namespace読取は自動承認レビューが拒否。理由：現在のCitizenロールにはテナンシーレベルのOCIコマンドへのアクセス権がない。OCIコンソールからnamespace・バケット名を確認する必要がある。APIキーやパスワードの提出は求めていない。</p>
 <p>利用者のGitHub保存依頼に対応：Terraform・Provider lock・Actions・入力生成スクリプト・手順書をコミット対象に選定。ローカルの.runtime、Providerバイナリ、state、秘密鍵は除外する。APEX SQLと既存ガイドHTMLは今回のTerraform用コミットには含めず、アプリ配備の工程で別途扱う。pushで自動起動するのは認証不要の静的検証とmockテストで、OCIへの適用ワークフローは手動起動のみ。</p>
 <p>公開範囲の要件変更に対応：web_allowed_cidrsの既定値とActionsが読み込む設定を0.0.0.0/0に変更。WAF／TLSは維持し、管理用ADB ACLとSQL制限は別設定とする。インターネット公開をFLBの443だけに限定するmock planテストを追加。実環境の変更は未実施。</p>
 <p>Terraform作成依頼に対応：infra配下にVCN、2つのパブリックサブネット、空のSecurity List、NSG、予約公開IP、公開FLB、WAF、ログ、Secret参照ADB、証明書OCID参照のHTTPSを実装。network／database／httpsの段階構築とする。CLIは権限昇格による実行で起動可能になり、Terraform 1.14.0を作業用.runtime配下へ公式チェックサム照合付きで取得。OCI Provider 8.29.0を署名確認し、Windows／Linuxのlockを生成。fmt／validate／6件のProvider mockテストとactionlintが成功。実クラウドのplan／applyとGitHub pushは実施していない。runner VM、IAM、stateバケット、Secret・証明書は別途準備する。</p>

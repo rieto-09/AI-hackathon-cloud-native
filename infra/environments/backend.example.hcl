@@ -1,7 +1,8 @@
-# Existing PRIVATE, versioned Object Storage bucket. Do not use a PAR.
-# This is a template: replace namespace and bucket before initializing.
+# User-provided state location. Verify PRIVATE access and versioning in OCI.
+# GitHub Actions uses the same location through repository variables.
+# Never use a PAR or store credentials in this file.
 region    = "ap-osaka-1"
-namespace = "REPLACE_WITH_OBJECT_STORAGE_NAMESPACE"
-bucket    = "REPLACE_WITH_PRIVATE_STATE_BUCKET"
+namespace = "orasejapan"
+bucket    = "bucket-AI-hackathon"
 key       = "hackathon/terraform.tfstate"
 auth      = "InstancePrincipal"

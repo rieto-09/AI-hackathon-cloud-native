@@ -80,6 +80,7 @@ body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.85;max-width:110
 <p>OCI backendのstate lockとActionsのconcurrencyを併用。apply用planだけGitHub artifactへ保存し保持は1日とする。state、秘密鍵、Secret本文、Walletはartifactに含めない。planにはOCID・ネットワーク構成等が含まれるため閲覧権限は制限する。Terraformのdebugログは有効化しない。</p>
 <p>段階は <code>network → database → https</code> と進める。ADB作成後にnetworkへ戻すとADB削除の差分になり、<code>prevent_destroy</code>で停止する。予約IPもprevent_destroy、FLBもOCIの削除保護を有効化している。後片付けでは対象とバックアップを確認してコードの保護を明示的に解除する。削除用workflowは用意していない。Secret更新だけではDBパスワードが自動で変わるとは扱わず、バージョン番号を変更してplanを確認する。</p>
 <h2>検証と残作業</h2>
+<p>FLBに予約公開IPを関連付けると、そのprivate_ip_idはFLBサービスが設定する。public_ipリソース側で未指定のnullへ戻さないよう、この属性だけをignore_changesに指定する。予約IP自体の作成・識別子・削除保護は引き続きTerraformで管理し、FLBのreserved_ipsから関連付ける。再planで意図しない紐付け解除がないことを確認する。</p>
 <p>WAFのRequest Access Controlにおけるdefault_action_nameは、ALLOWまたはRETURN_HTTP_RESPONSEを参照する必要がある。通常通信を後続の保護モジュールへ進めるためALLOWを使用する。CHECKを指定するとTerraformの構文・Provider検証を通ってもOCI APIに400で拒否されるため、API契約に基づく回帰テストを追加した。部分作成後の設定修正では、既存stateを保持して新しいplanを作り、古い保存済みplanは再利用しない。</p>
 <p>Terraform 1.14.0、OCI Provider 8.29.0でfmt／validate／mockテストを実施。Windows amd64とLinux amd64のチェックサムをlockファイルに記録。Actionsは公式リポジトリのコミットSHAで固定。OCI実plan／apply、リージョンのサービス上限、IAM、証明書登録、APEX動作はまだ未検証。</p>
 <p>アプリ配備は次工程。f100_full.sqlをGitHubへ登録する前の機密情報点検、必要DDL・デモデータの入手、ワークスペース名とスキーマ名の確定、SQLclの配備ワークフローを追加する。元のエクスポートは編集していない。</p>

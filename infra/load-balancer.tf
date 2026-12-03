@@ -5,6 +5,9 @@ resource "oci_core_public_ip" "flb" {
   freeform_tags  = local.tags
   lifecycle {
     prevent_destroy = true
+    # The FLB reserved_ips block owns the attachment after creation.
+    # Do not unset the private_ip_id assigned by the Load Balancer service.
+    ignore_changes = [private_ip_id]
   }
 }
 

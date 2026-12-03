@@ -14,12 +14,22 @@ variable "compartment_id" {
 }
 
 variable "oci_auth" {
-  description = "Use InstancePrincipal on the dedicated OCI runner."
+  description = "Use an existing user's short-lived session; no dynamic group or IAM policy changes."
   type        = string
-  default     = "InstancePrincipal"
+  default     = "SecurityToken"
   validation {
-    condition     = contains(["InstancePrincipal", "SecurityToken", "APIKey"], var.oci_auth)
-    error_message = "Unsupported authentication method. No private keys belong in tfvars."
+    condition     = var.oci_auth == "SecurityToken"
+    error_message = "This workflow uses SecurityToken authentication with existing user permissions."
+  }
+}
+
+variable "oci_config_profile" {
+  description = "Session profile imported into ~/.oci/config of the runner service account."
+  type        = string
+  default     = "HACKATHON"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]+$", var.oci_config_profile))
+    error_message = "Use a profile name containing letters, digits, underscores, or hyphens."
   }
 }
 

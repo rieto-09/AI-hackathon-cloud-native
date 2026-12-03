@@ -27,3 +27,6 @@ crash.*.log
 .runtime/
 *.log
 __pycache__/
+# Exported user sessions contain a token and its signing private key.
+*session*.zip
+.oci-*

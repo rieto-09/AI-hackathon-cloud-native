@@ -2,9 +2,9 @@ name: Terraform checks
 
 on:
   push:
-    paths: ['infra/**', 'scripts/terraform-inputs.py', '.github/workflows/terraform-*.yml']
+    paths: ['infra/**', 'scripts/*.py', 'tests/**', '.github/workflows/terraform-*.yml']
   pull_request:
-    paths: ['infra/**', 'scripts/terraform-inputs.py', '.github/workflows/terraform-*.yml']
+    paths: ['infra/**', 'scripts/*.py', 'tests/**', '.github/workflows/terraform-*.yml']
   workflow_dispatch:
 
 permissions:
@@ -26,3 +26,4 @@ jobs:
       - run: terraform -chdir=infra init -backend=false -input=false -lockfile=readonly
       - run: terraform -chdir=infra validate
       - run: terraform -chdir=infra test -no-color
+      - run: python3 -m unittest discover -s tests -p 'test_oci_session.py'

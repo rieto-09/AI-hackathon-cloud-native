@@ -28,7 +28,8 @@ concurrency:
 env:
   TF_IN_AUTOMATION: 'true'
   TF_INPUT: 'false'
-  OCI_CLI_AUTH: instance_principal
+  OCI_CLI_AUTH: security_token
+  OCI_CLI_PROFILE: HACKATHON
   OCI_REGION: ap-osaka-1
   TF_STATE_NAMESPACE: ${{ vars.TF_STATE_NAMESPACE }}
   TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
@@ -45,6 +46,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Check manually imported user session
+        run: python3 scripts/check_oci_session.py --min-remaining-seconds 900
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: 1.14.0
@@ -67,7 +70,8 @@ jobs:
         run: |
           set -euo pipefail
           terraform -chdir=infra init -input=false -reconfigure -lockfile=readonly \
-            -backend-config="region=$OCI_REGION" -backend-config="auth=InstancePrincipal" \
+            -backend-config="region=$OCI_REGION" -backend-config="auth=SecurityToken" \
+            -backend-config="config_file_profile=$OCI_CLI_PROFILE" \
             -backend-config="namespace=$TF_STATE_NAMESPACE" -backend-config="bucket=$TF_STATE_BUCKET" \
             -backend-config="key=$TF_STATE_KEY"
       - name: Validate and plan
@@ -106,11 +110,13 @@ jobs:
     if: inputs.operation == 'apply'
     environment: oci-hackathon-apply
     runs-on: [self-hosted, linux, x64, oci-hackathon]
-    timeout-minutes: 120
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Check fresh session after approval
+        run: python3 scripts/check_oci_session.py --min-remaining-seconds 1800
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: 1.14.0
@@ -125,7 +131,8 @@ jobs:
         run: |
           set -euo pipefail
           terraform -chdir=infra init -input=false -reconfigure -lockfile=readonly \
-            -backend-config="region=$OCI_REGION" -backend-config="auth=InstancePrincipal" \
+            -backend-config="region=$OCI_REGION" -backend-config="auth=SecurityToken" \
+            -backend-config="config_file_profile=$OCI_CLI_PROFILE" \
             -backend-config="namespace=$TF_STATE_NAMESPACE" -backend-config="bucket=$TF_STATE_BUCKET" \
             -backend-config="key=$TF_STATE_KEY"
       - name: Apply the saved plan after environment review

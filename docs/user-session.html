@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IAM変更なし：ユーザーセッションの準備</title>
+<style>body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.85;max-width:1050px;margin:40px auto;padding:0 24px;color:#24343b}h1,h2{color:#7b3024}pre{background:#edf0f0;padding:18px;overflow:auto}aside{padding:12px 20px;background:#fff2dd;border-left:4px solid #aa7135}</style>
+<h1>IAM変更なし：ユーザーセッションの準備</h1>
+<p>OCIの既存ユーザーとしてブラウザー認証し、短期SecurityTokenをOCI上の専用runnerで使う。動的グループ・IAMポリシー・Identity Domain・APIキーを新規作成しない。認証とファイル転送は利用者が手動で行う。</p>
+<aside>通常1時間で期限切れになる、ハッカソンの手動開始向け方式。既存ユーザーにない構築・Secret参照権限は追加されない。長時間のADB作成には向かない場合がある。セッションが切れた時はstate・作成済みリソース・lockを確認してから再認証して再開する。自動で権限を広げたり、stateを削除したりしない。</aside>
+<h2>1. VMへOCI CLIを用意する</h2>
+<p>runner登録は <a href="runner-bootstrap.html">runner準備手順</a> を使う。次はSSH接続したOracle Linux VMで、runnerサービスと同じ一般ユーザーとして実行。既にOCI CLIがあればインストール部分は不要。Oracle Linux 8／9を想定し、Python 3.11のパッケージがない場合はOS情報を確認して調整する。</p>
+<pre><code>sudo dnf install -y python3.11 python3.11-pip
+python3.11 -m venv "$HOME/oci-cli-env"
+"$HOME/oci-cli-env/bin/python" -m pip install oci-cli
+"$HOME/oci-cli-env/bin/oci" --version
+umask 077
+mkdir -p "$HOME/.oci"
+chmod 700 "$HOME/.oci"</code></pre>
+<h2>2. Windows PCで既存ユーザーとしてログインする</h2>
+<p>利用者のWindows PowerShellで実行し、開いたブラウザーで普段OCIコンソールに使っている会社のユーザーとしてログインする。Defaultを置き換えずHACKATHONというプロファイルを使う。</p>
+<pre><code>oci --version
+oci session authenticate --region ap-osaka-1 --profile-name HACKATHON
+oci session export --profile HACKATHON --output-file "$env:USERPROFILE\.oci\hackathon-session"</code></pre>
+<p>exportの出力名は拡張子なしで指定し、OCI CLIが.zipを付ける。既存ファイルがある場合は確認して別名を使う。ZIPにはセッショントークンと署名用秘密鍵が含まれるので、GitHub Secrets・Git・artifact・チャットへ渡さない。</p>
+<h2>3. SSHでVMへ転送する</h2>
+<p>VMの.ociが権限700で作成済みであることを確認。下記の接続先と必要な-iオプションを普段のSSHに合わせて置き換え、Windows PowerShellで実行する。SSH秘密鍵の提出は不要。</p>
+<pre><code>scp "$env:USERPROFILE\.oci\hackathon-session.zip" opc@VMのIP:~/.oci/hackathon-session.zip</code></pre>
+<h2>4. VM上でセッションをimportする</h2>
+<p>runnerサービスと同じ一般ユーザーで実行し、sudoでは実行しない。HACKATHONが既に存在する場合は今回の更新対象であることを確認して上書きする。</p>
+<pre><code>umask 077
+chmod 600 "$HOME/.oci/hackathon-session.zip"
+"$HOME/oci-cli-env/bin/oci" session import --session-archive "$HOME/.oci/hackathon-session.zip"
+chmod 600 "$HOME/.oci/config"
+"$HOME/oci-cli-env/bin/oci" session validate --profile HACKATHON --auth security_token</code></pre>
+<p>importされた秘密鍵とtokenファイルも所有者だけが読める権限600にする。import結果のパスで場所を確認し、ファイル本文は表示しない。転送用ZIPが不要になったらWindowsとVMからそのZIPだけを削除する。作業終了後はOCI CLIのsession terminateでHACKATHONセッションを片付け、他の既存プロファイルは削除しない。</p>
+<h2>5. Actionsを開始する</h2>
+<p>runnerがIdle、セッションが有効、stateバケットが非公開・バージョニング有効であれば、Codexへ完了を伝える。mainのTerraform OCI deploymentでnetwork／planを実行する。Providerとstate backendは両方SecurityToken＋HACKATHONを使用。stateへのアクセスやサービス作成の権限はこの時点で実際に確認し、不足時はIAMを変更せず利用可能な構成を検討する。</p>
+<p>plan開始時に15分以上、apply開始時に30分以上の残存時間が必要。Environmentで承認待ちの間に期限が近づいたら、Windowsで再ログインし、VMに再importしてから承認する。ジョブ実行中にセッションを更新しない。検査を通っても処理が長引けば期限切れになる。applyジョブの上限は55分。期限切れ・タイムアウト時は部分作成を考慮して復旧する。</p>
+<h2>秘密情報の保管</h2>
+<p>DBパスワードはOCI Secret Managementで保管し、TerraformはSecret OCIDだけを使う。短期セッションはVaultへアクセスするための初期認証であり、その署名用秘密鍵とtokenはVMの保護された.oci内で一時利用する。GitHubには送らない。セッション検査はファイルの存在・所有者専用権限・期限のローカル検査であり、本人認証や認可の代わりではない。runner上で動く任意コードは同じユーザーのセッションを使えるため、未信頼PRをこのrunnerで実行しない。</p>
+<h2>公式資料</h2>
+<ul><li><a href="https://docs.oracle.com/en-us/iaas/Content/API/SDKDocs/clitoken.htm">OCIの短期セッションとexport／import</a></li><li><a href="https://docs.oracle.com/en-us/iaas/Content/dev/terraform/configuring.htm">Terraform ProviderのSecurityToken認証</a></li><li><a href="https://developer.hashicorp.com/terraform/language/backend/oci">OCI backendの認証</a></li></ul>
+</html>

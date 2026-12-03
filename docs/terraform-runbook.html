@@ -9,12 +9,13 @@ body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.85;max-width:110
 <h1>Terraform・GitHub Actions 構築手順</h1>
 <p>作成：2026年12月3日。大阪 <code>ap-osaka-1</code>／リポジトリ <a href="https://github.com/rieto-09/AI-hackathon-cloud-native">rieto-09/AI-hackathon-cloud-native</a>。</p>
 <p>TerraformはGitHubのmainへ保存済み（コミット9937354）で、<a href="https://github.com/rieto-09/AI-hackathon-cloud-native/actions/runs/47035716017">Terraform checksは成功</a>。OCIでのplan／applyとAPEXのリリースは未実施。</p>
-<p><strong>Actions構築の準備状況：</strong>oci-hackathon-apply Environmentは設定済み。required reviewerはrieto-09、配備対象はmain。TF_STATE_NAMESPACE=orasejapan、TF_STATE_BUCKET=bucket-AI-hackathonを登録・読戻し確認済み。既存Compute VMはあるがself-hosted runnerはまだ未登録で、OCID・OS・シェイプとIAMの確認が残る。初期設定が揃うまで構築workflowは起動していない。公開リポジトリであることを確認済みで、OCI権限を持つrunnerは手動起動のmain用workflowにだけ使用する。利用者から手順書の公開保存も許可済み。</p>
+<p><strong>認証方式変更：</strong>利用者の指示によりOCI IAMを変更しない。既存ユーザーの短期SecurityTokenを専用runnerで利用する。rootコンパートメント・動的グループ・IAMポリシー・APIキーの追加設定は不要。<a href="user-session.html">ユーザーセッションの準備手順</a>に従って、実行前にブラウザー認証する。</p>
+<p><strong>Actions構築の準備状況：</strong>oci-hackathon-apply Environmentは設定済み。required reviewerはrieto-09、配備対象はmain。TF_STATE_NAMESPACE=orasejapan、TF_STATE_BUCKET=bucket-AI-hackathonを登録・読戻し確認済み。既存VMへのrunner登録とユーザーセッションのimportは未実施。実際の構築権限はplanで検証する。公開リポジトリのため、OCIへ接続できるrunnerは手動起動のmain用workflowにだけ使用する。</p>
 <p>バケットの非公開・バージョニング設定は利用者にOCIコンソールで確認を依頼中。CLIによるVM一覧・バケット設定の読み取りは自動承認レビューのCitizenロール制限により実行されなかったため、確認済みとは扱わない。</p>
 <p><strong>公開範囲の変更：</strong>利用者の指示により、APEXの利用入口はインターネット全体に公開する。FLBのHTTPSは <code>0.0.0.0/0</code> を許可。VPNはアプリ利用の条件にしない。ADBの管理用直接接続と配備runnerのSQL接続は別設定として制限し、アプリ利用者はWAF付きFLBへアクセスする。</p>
 <h2>今回作成したコード</h2>
 <table><tr><th>ファイル</th><th>役割</th></tr>
-<tr><td><code>infra/versions.tf</code>、<code>providers.tf</code></td><td>Terraform 1.14以上、Oracle OCI Provider（lockファイルは8.29.0）。OCI認証は専用runnerのInstancePrincipalを既定にする。</td></tr>
+<tr><td><code>infra/versions.tf</code>、<code>providers.tf</code></td><td>Terraform 1.14以上、Oracle OCI Provider（lockファイルは8.29.0）。Providerとstate backendはSecurityToken認証、HACKATHONプロファイルを使用。</td></tr>
 <tr><td><code>infra/network.tf</code></td><td>専用VCN、IGW、ルート、FLB／ADB用リージョナル・パブリックサブネット、空のセキュリティ・リスト、接続元ごとのNSG。</td></tr>
 <tr><td><code>infra/database.tf</code></td><td>有料ECPU・OLTPのADB（APEX同梱）、プライベートエンドポイント、社内送信元ACL、ADMIN SecretのOCID参照。2 ECPU・20GBを初期値にし、自動拡張を無効化。</td></tr>
 <tr><td><code>infra/load-balancer.tf</code></td><td>予約公開IPv4、10Mbpsの公開FLB。証明書登録後、HTTPSリスナーとADBの443バックエンドを追加する。FLB→ADBもTLSで暗号化し、CA信頼バンドルで検証する。</td></tr>
@@ -24,10 +25,10 @@ body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.85;max-width:110
 <tr><td><code>.github/workflows/terraform-deploy.yml</code></td><td>mainからの手動起動のみ。専用OCI runnerでplan。applyの場合は同じ実行の保存済みplanを、GitHub Environmentのレビュー後に適用。</td></tr>
 </table>
 <h2>最初に手動で準備するもの</h2>
-<p>認証を必要とするrunnerと、そのrunnerの権限は自分自身で初回作成できないため、管理者が先に準備する。OCIコンソールでの準備が簡単な部分を分離している。</p>
+<p><a href="runner-bootstrap.html">runner登録</a>と<a href="user-session.html">既存ユーザーセッションの準備</a>を行う。IAM管理者への新規設定依頼は不要。短期セッションは通常1時間で期限切れになるため、手動で開始するハッカソン向けの方式であり、長時間の処理には制約がある。</p>
 <ol>
 <li><strong>専用のLinux x64 OCI Compute runner：</strong>既存のVCNに作成・登録し、GitHubのラベルを <code>oci-hackathon</code> にする。Python 3、Git、unzip、sha256sumを用意し、GitHub Actionsの通信先、Terraform Registry、HashiCorp配布先、OCI APIへのHTTPS通信を許可する。ActionsがTerraformを取得する。通常の作業端末をrunnerにしない。</li>
-<li><strong>IAM：</strong>そのVMのOCIDだけを対象とする動的グループを作る。対象コンパートメントのネットワーク、FLB、WAF、ADB、ログの構築権限、対象stateバケットのobject read／create／update／delete／inspect、参照する証明書・CAバンドルの利用権限、ADMIN Secret 1件のsecret-bundles読取権限を付ける。IAM自体の管理権限はこのスタックに付けない。証明書をFLBが利用するためのサービス権限も確認する。具体的なIAM文はrunner OCIDとバケット名が決まった段階で確定する。</li>
+<li><strong>既存ユーザーのセッション：</strong>Windows PCでブラウザー認証し、HACKATHONプロファイルをexportしてSSH転送。runnerサービスと同じ一般ユーザーへimportする。セッションと署名鍵はGitHub・チャットへ送らない。既存の構築権限とSecret参照権限だけを使い、権限エラーの場合もIAMを変更しない。</li>
 <li><strong>Object Storage：</strong>大阪の対象コンパートメントで非公開バケットを作り、バージョニングを有効化。namespaceとバケット名を控える。stateとlockは同じバケットに保存。PARや公開アクセスは使わない。更新・lock削除を妨げる保持ロックは設定しない。</li>
 <li><strong>GitHub：</strong>社内成果物を扱うため非公開を推奨。<code>Settings → Environments</code>で <code>oci-hackathon-apply</code> を作り、mainへの限定とRequired reviewersを設定。GitHubの契約によって非公開repoでこの機能を使えるか確認する。<strong>Environmentを作っただけでは承認待ちは有効にならない。</strong>未設定のままapplyを選ぶと自動で適用されるため、準備完了まではplanのみ使用する。</li>
 <li><strong>ADBを作る前：</strong>OCI Vault／暗号鍵／ADMIN Secretを準備。既存の通常のVaultを利用可能。専用HSMのVirtual Private Vaultを誤って新規作成しない。パスワードはコンソールで入力し、値をチャット・Git・tfvarsに貼らない。ADBパスワードの要件を満たす値にし、SecretのOCIDとバージョンだけを控える。</li>
@@ -75,6 +76,7 @@ body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.85;max-width:110
 <tr><td>WAF</td><td><code>X-Hackathon-Demo: block</code>ヘッダーで403になるルールを初期設定。これはSQLi／XSS対策一式の有効化を意味しない。<code>waf_protection_capabilities</code>へ大阪のカタログに存在するkeyとversionを設定して保護ルールを追加し、APEXの正当なPOSTを誤遮断しないか確認。</td></tr>
 </table>
 <h2>state・保存済みplan・削除</h2>
+<p>認証セッション本文・署名用秘密鍵はstate設定・Terraform変数・GitHub Secrets・artifactに含めず、VMの所有者専用.oci内で一時利用する。plan開始時は15分以上、apply開始時は30分以上の残存時間を要求。承認待ちで期限が近づいたら、ジョブ開始前に再ログイン・再importする。長時間処理で期限切れになった場合は部分作成やlockの状態を確認し、勝手にstate削除やforce-unlockをしない。</p>
 <p>OCI backendのstate lockとActionsのconcurrencyを併用。apply用planだけGitHub artifactへ保存し保持は1日とする。state、秘密鍵、Secret本文、Walletはartifactに含めない。planにはOCID・ネットワーク構成等が含まれるため閲覧権限は制限する。Terraformのdebugログは有効化しない。</p>
 <p>段階は <code>network → database → https</code> と進める。ADB作成後にnetworkへ戻すとADB削除の差分になり、<code>prevent_destroy</code>で停止する。予約IPもprevent_destroy、FLBもOCIの削除保護を有効化している。後片付けでは対象とバックアップを確認してコードの保護を明示的に解除する。削除用workflowは用意していない。Secret更新だけではDBパスワードが自動で変わるとは扱わず、バージョン番号を変更してplanを確認する。</p>
 <h2>検証と残作業</h2>

@@ -13,7 +13,8 @@ def main():
     if stage not in {"network", "database", "https"}:
         raise SystemExit("Unsupported deployment stage")
     values = {
-        "oci_auth": "InstancePrincipal",
+        "oci_auth": "SecurityToken",
+        "oci_config_profile": os.environ.get("OCI_CLI_PROFILE", "HACKATHON"),
         "deploy_database": stage in {"database", "https"},
         "enable_https": stage == "https",
     }

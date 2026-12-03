@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IAMを変更しないActions runnerの準備</title>
+<style>body{font-family:system-ui,'Yu Gothic',sans-serif;line-height:1.85;max-width:1050px;margin:40px auto;padding:0 24px;color:#24343b}h1,h2{color:#7b3024}pre{background:#edf0f0;padding:18px;overflow:auto}code{overflow-wrap:anywhere}aside{padding:12px 20px;background:#fff2dd;border-left:4px solid #aa7135}</style>
+<h1>IAMを変更しないActions runnerの準備</h1>
+<p>2026年12月3日。Oracle Linuxの既存VMをrunnerとして登録し、既存ユーザーの短期セッションを使う方式。OCI IAM、rootコンパートメント、Identity Domain、動的グループ、APIキーの登録は変更しない。以下のSSH操作は利用者が行う。</p>
+<h2>1. 既存ユーザーの認証を使う</h2>
+<p>インスタンス・プリンシパルは使わない。ProviderとObject Storage backendはSecurityToken認証、HACKATHONプロファイルへ統一。既存ユーザーの権限だけを使い、不足時もIAMを変更しない。短期セッションの作成・転送は <a href="user-session.html">ユーザーセッションの準備手順</a> を参照。</p>
+<h2>2. stateバケットを確認する</h2>
+<p>指定済みバケットの可視性が非公開、バージョニングが有効か確認。GitHubのstate設定変数は登録済み。新しいIAMポリシーは作成しない。</p>
+<h2>3. VMへSSHし、OSを確認する</h2>
+<p>以降はローカルWindowsのPowerShellではなく、SSH接続したVM内で実行する。通常のOracle Linuxイメージならユーザーはopc。rootではrunnerを登録しない。</p>
+<pre><code>cat /etc/os-release
+uname -m
+whoami</code></pre>
+<p><code>uname -m</code>が<code>x86_64</code>であることと、Oracle Linuxのバージョンを確認する。Oracle Linux 8／9を想定している。別バージョンや不足ライブラリのエラーは、登録前に確認する。</p>
+<h2>4. 依存パッケージとrunnerを用意する</h2>
+<p>runnerはGitHubの公式リリースv2.338.2。配布元APIのSHA-256を照合して展開する。既に同名ディレクトリがある場合は上書きせず内容を確認する。</p>
+<pre><code>sudo dnf install -y git python3 tar gzip unzip libicu openssl-libs krb5-libs zlib
+
+mkdir "$HOME/actions-runner-hackathon"
+cd "$HOME/actions-runner-hackathon"
+
+curl -fL --retry 3 \
+  https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz \
+  -o actions-runner-linux-x64-2.338.2.tar.gz
+
+echo 'baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40  actions-runner-linux-x64-2.338.2.tar.gz' | sha256sum -c -
+
+# チェックサムがOKの場合だけ次へ進む
+tar xzf actions-runner-linux-x64-2.338.2.tar.gz</code></pre>
+<p>VMからGitHub、Actionsの配布・artifact通信先、Terraform Registry／HashiCorp配布先、OCI APIへの通信が必要。通常はHTTPSの送信を許可する。runner用にインターネットからの新しい受信ポートを開く必要はない。</p>
+<h2>5. GitHubへrunnerを登録する</h2>
+<ol><li><a href="https://github.com/rieto-09/AI-hackathon-cloud-native/settings/actions/runners/new">GitHubのNew self-hosted runner</a>を開く。</li>
+<li>Linux／x64を選ぶ。Configure欄にある一時登録トークンをVM上でのみ使用する。トークンはチャット・Git・手順書へ保存しない。</li>
+<li>VMで下記を実行する。トークン入力が求められたらGitHubの値を入力する。設定値の質問は内容を確認して進める。</li></ol>
+<pre><code>cd "$HOME/actions-runner-hackathon"
+./config.sh \
+  --url https://github.com/rieto-09/AI-hackathon-cloud-native \
+  --name hackathon-oci-e5 \
+  --labels oci-hackathon \
+  --work _work</code></pre>
+<p>GitHub画面のconfigコマンドを使う場合も、追加ラベルに必ず<code>oci-hackathon</code>を指定する。GitHubが付ける既定ラベルself-hosted／Linux／X64に加えて、このラベルが必要。インタラクティブで登録する場合は既定ラベルを削除しない。</p>
+<h2>6. サービスを開始する</h2>
+<pre><code>sudo ./svc.sh install "$(whoami)"
+sudo ./svc.sh start
+sudo ./svc.sh status</code></pre>
+<p>GitHubの <a href="https://github.com/rieto-09/AI-hackathon-cloud-native/settings/actions/runners">Settings → Actions → Runners</a> に <code>hackathon-oci-e5</code> がIdleで表示されれば登録完了。RunningやActiveなどの表示はサービス状態とGitHub側の両方で確認する。</p>
+<aside>このリポジトリは公開されている。現在のOCI構築workflowはmainからの手動起動専用で、PR検証はGitHub hosted runnerを使う。OCI権限を持つこのrunnerを、未信頼PRや第三者のコードを実行するworkflowへ割り当てない。</aside>
+<h2>7. ユーザーセッションをimportして完了を伝える</h2>
+<p><a href="user-session.html">ユーザーセッションの準備手順</a>に従い、runnerサービスと同じ一般ユーザーへHACKATHONセッションをimport。runnerのIdle、セッション有効、バケットの非公開・バージョニング有効を確認したら完了を伝える。networkのplanで現在のユーザー権限が十分か確認する。OCI IAMへの変更は行わない。</p>
+<h2>公式資料</h2>
+<ul><li><a href="https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners">runnerの追加</a></li><li><a href="https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/configure-the-application?platform=linux">Linuxサービスとしての実行</a></li><li><a href="https://github.com/actions/runner/releases/tag/v2.338.2">runner公式リリース</a></li><li><a href="https://docs.oracle.com/en-us/iaas/Content/API/SDKDocs/clitoken.htm">ユーザーセッションの認証と転送</a></li><li><a href="https://docs.oracle.com/en-us/iaas/Content/dev/terraform/configuring.htm">ProviderのSecurityToken認証</a></li></ul>
+</html>

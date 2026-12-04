@@ -62,6 +62,17 @@ class SessionGuardTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(secret_marker, result.stdout + result.stderr)
 
+    def test_expiry_reason_is_reported_without_token(self):
+        self.write_token(time.time() - 1)
+        token_contents = self.token.read_text(encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT)], capture_output=True, text=True,
+            env={**os.environ, "OCI_CONFIG_FILE": str(self.config), "OCI_CLI_PROFILE": "HACKATHON"},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Session expired or insufficient lifetime", result.stderr)
+        self.assertNotIn(token_contents, result.stdout + result.stderr)
+
     @unittest.skipIf(os.name == "nt", "POSIX file permission enforcement")
     def test_group_readable_credentials_stop(self):
         self.key.chmod(0o640)

@@ -15,23 +15,27 @@ import sys
 import time
 
 
+class SessionReadinessError(ValueError):
+    """Only fixed, credential-free messages may use this exception."""
+
+
 def check_session(config_path, profile, minimum_seconds):
     config_path = Path(config_path).expanduser()
     config = configparser.ConfigParser(interpolation=None)
     if not config.read(config_path, encoding="utf-8") or not config.has_section(profile):
-        raise ValueError("Session profile missing. Import a fresh HACKATHON session as the runner service account.")
+        raise SessionReadinessError("Session profile missing. Import a fresh HACKATHON session as the runner service account.")
     if os.name != "nt" and stat.S_IMODE(config_path.stat().st_mode) & 0o077:
-        raise ValueError("OCI config must be readable only by its owner (chmod 600).")
+        raise SessionReadinessError("OCI config must be readable only by its owner (chmod 600).")
     paths = []
     for field in ("key_file", "security_token_file"):
         value = config.get(profile, field, fallback="")
         if not value:
-            raise ValueError("The selected profile must contain both key_file and security_token_file.")
+            raise SessionReadinessError("The selected profile must contain both key_file and security_token_file.")
         path = Path(value).expanduser()
         if not path.is_absolute() or not path.is_file():
-            raise ValueError("Session credential file missing; import the session with OCI CLI.")
+            raise SessionReadinessError("Session credential file missing; import the session with OCI CLI.")
         if os.name != "nt" and stat.S_IMODE(path.stat().st_mode) & 0o077:
-            raise ValueError("Session credential files must be readable only by their owner (chmod 600).")
+            raise SessionReadinessError("Session credential files must be readable only by their owner (chmod 600).")
         paths.append(path)
     try:
         token = paths[1].read_text(encoding="utf-8").strip()
@@ -41,10 +45,10 @@ def check_session(config_path, profile, minimum_seconds):
         if not (0 < expiry < float("inf")):
             raise ValueError
     except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
-        raise ValueError("Cannot read session expiration; import a fresh OCI CLI session.") from None
+        raise SessionReadinessError("Cannot read session expiration; import a fresh OCI CLI session.") from None
     remaining = expiry - time.time()
     if remaining < minimum_seconds:
-        raise ValueError("Session expired or insufficient lifetime. Authenticate again and import a fresh session before continuing.")
+        raise SessionReadinessError("Session expired or insufficient lifetime. Authenticate again and import a fresh session before continuing.")
     return int(remaining // 60)
 
 
@@ -60,6 +64,10 @@ def main():
             os.environ.get("OCI_CLI_PROFILE", "HACKATHON"),
             args.min_remaining_seconds,
         )
+    except SessionReadinessError as error:
+        # These messages are fixed literals, never parser/file exception text.
+        print(f"OCI session readiness failed: {error}", file=sys.stderr)
+        return 1
     except (ValueError, OSError, configparser.Error):
         # Never propagate parser/file errors that could contain secret values.
         print("OCI session is missing, unreadable, insecure, expired, or too close to expiry. Import a fresh owner-only HACKATHON session as the runner service account.", file=sys.stderr)

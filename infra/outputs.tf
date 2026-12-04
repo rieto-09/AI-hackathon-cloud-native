@@ -26,6 +26,16 @@ output "adb_id" {
   value = try(oci_database_autonomous_database.apex[0].id, null)
 }
 
+output "adb_state" {
+  description = "Confirm AVAILABLE after the database stage completes."
+  value       = try(oci_database_autonomous_database.apex[0].state, null)
+}
+
+output "adb_apex_url" {
+  description = "ADB-provided APEX URL, separate from the future FLB entry URL; reachability depends on network access."
+  value       = try(oci_database_autonomous_database.apex[0].connection_urls[0].apex_url, null)
+}
+
 output "adb_private_ip" {
   value = try(oci_database_autonomous_database.apex[0].private_endpoint_ip, null)
 }

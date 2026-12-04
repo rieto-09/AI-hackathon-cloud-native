@@ -1,3 +1,5 @@
+# Actions stage=database enables this resource without enabling the FLB listener.
+# OCI resolves secret_id; Terraform never retrieves the ADMIN password contents.
 resource "oci_database_autonomous_database" "apex" {
   count = var.deploy_database ? 1 : 0
 

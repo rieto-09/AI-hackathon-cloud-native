@@ -37,6 +37,34 @@ run "reject_database_without_secret" {
   expect_failures = [oci_database_autonomous_database.apex]
 }
 
+run "database_stage_creates_only_the_database_without_a_listener" {
+  command = plan
+  variables {
+    deploy_database          = true
+    adb_admin_secret_id      = "ocid1.vaultsecret.oc1.ap-osaka-1.test"
+    adb_admin_secret_version = 1
+  }
+  assert {
+    condition = (
+      length(oci_database_autonomous_database.apex) == 1 &&
+      length(oci_load_balancer_listener.https) == 0 &&
+      length(oci_load_balancer_backend.ords) == 0
+    )
+    error_message = "The database stage must create ADB without exposing an unfinished FLB listener."
+  }
+  assert {
+    condition = (
+      oci_database_autonomous_database.apex[0].secret_id == var.adb_admin_secret_id &&
+      oci_database_autonomous_database.apex[0].secret_version_number == 1 &&
+      oci_database_autonomous_database.apex[0].db_workload == "OLTP" &&
+      oci_database_autonomous_database.apex[0].compute_model == "ECPU" &&
+      oci_database_autonomous_database.apex[0].compute_count == 2 &&
+      oci_database_autonomous_database.apex[0].data_storage_size_in_gb == 20
+    )
+    error_message = "ADB must use the OCI secret reference and the reviewed 2 ECPU / 20 GB configuration."
+  }
+}
+
 run "waf_default_allows_later_protection_modules" {
   command = plan
   # RequestAccessControl API contract: CHECK is not a valid default action.
